@@ -67,8 +67,30 @@
   let showAdvanced = $state(false);
   let peoplePromise = $state<Promise<PersonResponseDto[]>>();
   let people = $state<PersonResponseDto[]>();
-  const tagsQuery = createQuery(() => ({ ...getAllTagsQuery(), enabled: !!searchManager.filter.tagIds?.size }));
+  const tagTerm = $derived(
+    isOpen && authManager.authenticated && authManager.preferences.tags.enabled
+      ? searchManager.filter.query.trim().toLowerCase()
+      : '',
+  );
+  const tagsQuery = createQuery(() => ({
+    ...getAllTagsQuery(),
+    enabled: !!searchManager.filter.tagIds?.size || !!tagTerm,
+  }));
   const tags = $derived(tagsQuery.data);
+
+  const matchingTags = $derived(
+    tagTerm && searchManager.filter.tagIds
+      ? tags
+          ?.filter((tag) => !searchManager.filter.tagIds?.has(tag.id) && tag.value.toLowerCase().includes(tagTerm))
+          .slice(0, 5)
+      : [],
+  );
+
+  const searchTag = (id: string) => {
+    searchManager.filter.tagIds?.add(id);
+    searchManager.filter.query = '';
+    onSearch();
+  };
 
   let typeTitle = $derived(getSearchTypeTitle(searchManager.filter.queryType));
   let peopleTitle = $state<string>();
@@ -193,6 +215,15 @@
       transition:fly={{ y: 25, duration: 250 }}
       class="absolute z-1 max-h-[80svh] w-full overflow-y-auto rounded-b-3xl bg-white shadow-[0_8px_20px_rgba(0,0,0,0.12)] transition-all dark:bg-immich-dark-gray dark:text-gray-300"
     >
+      {#if matchingTags?.length}
+        <div class="flex flex-wrap gap-2 px-5 pt-5">
+          {#each matchingTags as tag (tag.id)}
+            <SearchButton active={false} leadingIcon={mdiTagMultiple} onclick={() => searchTag(tag.id)}>
+              {tag.value}
+            </SearchButton>
+          {/each}
+        </div>
+      {/if}
       <SearchHistorySection
         bind:this={searchHistory}
         {onSelectSearchTerm}

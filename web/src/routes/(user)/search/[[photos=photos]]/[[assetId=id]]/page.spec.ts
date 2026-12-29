@@ -9,7 +9,7 @@ import type { MockRouter } from '#test/unit/mocks/router.ts';
 import { AssetVisibility, type AssetResponseDto } from '@immich/sdk';
 import { Settings } from 'luxon';
 import { afterEach, beforeEach, describe, expect } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import Page from './+page.svelte';
 import { load } from './+page.ts';
 
@@ -23,6 +23,75 @@ test.beforeEach(({ data }) => {
 test.afterEach(() => {
   searchManager.reset();
   assetMultiSelectManager.clear();
+});
+
+test('search suggestions match a tag without retaining the typed text', async ({ router, render, settle, app }) => {
+  await router.goto(Route.search());
+  await render(Page, load);
+  await settle();
+  await app.search.open();
+  await page.getByRole('combobox', { name: 'search_your_photos' }).fill('HOLI');
+  await app.search.filters.getByRole('button', { name: 'holiday' }).click();
+  await settle();
+  expect(router.url.href).toBe(new URL(Route.search({ tagIds: [holiday.id] }), router.url).href);
+});
+
+test('the tag panel updates selected photos without clearing selection', async ({
+  data,
+  router,
+  render,
+  settle,
+  app,
+  api,
+}) => {
+  const photos = [factory.asset({ isFavorite: true, tags: [family] }), factory.asset({ isFavorite: true })];
+  data.addAssets(photos);
+  await router.goto(Route.search({ isFavorite: true }));
+  await render(Page, load);
+  await settle();
+  await app.gallery.selectAll();
+  await page.getByRole('button', { name: 'tags', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'tags' });
+  await expect.element(panel.getByText('1/2')).toBeVisible();
+  await panel.getByRole('combobox').fill('hol');
+  await page.getByRole('option', { name: 'holiday', exact: true }).click();
+  await settle();
+  const assetIds = expect.arrayContaining(photos.map(({ id }) => id));
+  expect(api.bulkTagAssets).toHaveBeenCalledWith({ body: { assetIds, tagIds: [holiday.id] } });
+  await panel.getByRole('button', { name: 'remove_tag: family' }).click();
+  await settle();
+  expect(api.bulkUntagAssets).toHaveBeenCalledWith({ body: { assetIds, tagIds: [family.id] } });
+  await panel.getByRole('button', { name: 'collapse' }).click();
+  await expect.element(panel).not.toBeInTheDocument();
+  expect(assetMultiSelectManager.assets).toHaveLength(2);
+});
+
+test('enabling tags from the panel lets users create and apply a new tag', async ({
+  data,
+  router,
+  render,
+  settle,
+  app,
+  api,
+}) => {
+  data.setPreferences(factory.preferences({ tags: { enabled: false, sidebarWeb: false } }));
+  const photo = factory.asset({ isFavorite: true });
+  data.addAssets(photo);
+  await router.goto(Route.search({ isFavorite: true }));
+  await render(Page, load);
+  await settle();
+  await app.gallery.selectAll();
+  await page.getByRole('button', { name: 'tags', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'tags' });
+  await panel.getByRole('button', { name: 'enable' }).click();
+  await settle();
+  await panel.getByRole('combobox').fill('Summer');
+  await userEvent.keyboard('{Enter}');
+  await settle();
+  expect(api.upsertTags).toHaveBeenCalledWith({ body: { tags: ['Summer'] } });
+  expect(api.updateMyPreferences).toHaveBeenCalledWith({ body: { tags: { enabled: true, sidebarWeb: true } } });
+  expect(api.bulkTagAssets).toHaveBeenCalledWith({ body: { assetIds: [photo.id], tagIds: [expect.any(String)] } });
+  await expect.element(panel.getByRole('button', { name: 'remove_tag: Summer' })).toBeVisible();
 });
 
 test('removing a chip drops the tag and keeps focus in the panel', async ({ router, render, settle, app }) => {
